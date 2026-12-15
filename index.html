@@ -790,6 +790,41 @@
     @keyframes spinSync {
         100% { transform: rotate(360deg); }
     }
+   /* Кнопка быстрого добавления (+) внутри ячейки дня */
+    .day-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 4px;
+    }
+    .add-cell-btn {
+        opacity: 0;
+        background: rgba(0, 0, 0, 0.08);
+        border: none;
+        border-radius: 4px;
+        width: 20px;
+        height: 20px;
+        font-size: 14px;
+        font-weight: bold;
+        line-height: 1;
+        color: #495057;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: 0.15s;
+    }
+    .day:hover .add-cell-btn {
+        opacity: 1;
+    }
+    .add-cell-btn:hover {
+        background: #28a745;
+        color: #fff;
+    }
+    /* Прячем плюсики при экспорте в PNG */
+    .exporting .add-cell-btn {
+        display: none !important;
+    }
 </style>
 </head>
 <body>
@@ -1394,7 +1429,7 @@ async function uploadBackground(input) {
     localStorage.removeItem('calendarHeaderByMonth');
     location.reload();
     }
-// --- ВХОД И РЕДАКТИРОВАНИЕ ПО ENTER / ESC ---
+// --- ВХОД, РЕДАКТИРОВАНИЕ И ДОБАВЛЕНИЕ ПО ENTER / ESC ---
     document.addEventListener('keydown', function(e) {
         // 1. Вход на сайт по Enter (в том числе при автозаполнении)
         const authOverlay = document.getElementById('authOverlay');
@@ -1406,6 +1441,29 @@ async function uploadBackground(input) {
             return;
         }
 
+        // 2. Окно редактирования события (Enter — сохранить, Esc — закрыть)
+        const modal = document.getElementById('editModal');
+        if (modal && getComputedStyle(modal).display !== 'none') {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const saveBtn = modal.querySelector('.btn-primary, .btn-accent, button[onclick*="save"]');
+                if (saveBtn) saveBtn.click();
+            } else if (e.key === 'Escape') {
+                const closeBtn = modal.querySelector('.btn-neutral, button[onclick*="close"]');
+                if (closeBtn) closeBtn.click();
+            }
+            return;
+        }
+
+        // 3. Добавление нового события по Enter из поля названия в верхней панели
+        if (e.key === 'Enter' && document.activeElement) {
+            const scheduleBox = document.getElementById('scheduleControls');
+            if (scheduleBox && scheduleBox.contains(document.activeElement) && document.activeElement.type === 'text') {
+                e.preventDefault();
+                if (typeof addEvent === 'function') addEvent();
+            }
+        }
+    });
         // 2. Окно редактирования события (Enter — сохранить, Esc — закрыть)
         const modal = document.getElementById('editModal');
         if (modal && getComputedStyle(modal).display !== 'none') {
@@ -2315,10 +2373,26 @@ document.getElementById('appContent').style.display = 'block';
             dayDiv.addEventListener('dragleave', handleDragLeave);
             dayDiv.addEventListener('drop', (e) => handleDrop(e, dayInfo.date));
 
+            const headerDiv = document.createElement('div');
+            headerDiv.className = 'day-header';
+
             const dateDiv = document.createElement('div');
             dateDiv.className = 'date';
             dateDiv.innerText = dayInfo.date;
-            dayDiv.appendChild(dateDiv);
+
+            const addBtn = document.createElement('button');
+            addBtn.type = 'button';
+            addBtn.className = 'add-cell-btn';
+            addBtn.innerText = '+';
+            addBtn.title = 'Добавить на ' + dayInfo.date + ' число';
+            addBtn.onclick = (e) => {
+                e.stopPropagation();
+                openQuickAdd(dayInfo.date);
+            };
+
+            headerDiv.appendChild(dateDiv);
+            headerDiv.appendChild(addBtn);
+            dayDiv.appendChild(headerDiv);
 
             if (calendarMode === 'birthdays') {
                 const dayBdays = birthdays.filter(b =>
@@ -2941,7 +3015,41 @@ function deleteEvent(id, e) {
         document.getElementById('bdayNameInput').value = '';
         renderCalendar();
     }
+// --- БЫСТРОЕ ДОБАВЛЕНИЕ ПО ПЛЮСИКУ В ЯЧЕЙКЕ ---
+    function openQuickAdd(day) {
+        if (typeof calendarMode !== 'undefined' && calendarMode === 'birthdays') {
+            const name = prompt(`Добавить день рождения на ${day} ${monthNames[currentMonthIndex]}:\nВведите имя именинника:`);
+            if (!name || !name.trim()) return;
 
+            if (typeof pushUndoState === 'function') pushUndoState();
+            birthdays.push({
+                id: Date.now() + Math.random(),
+                day: Number(day),
+                month: currentMonthIndex.toString(),
+                name: name.trim()
+            });
+            localStorage.setItem('calendarBirthdays', JSON.stringify(birthdays));
+            renderCalendar();
+        } else {
+            // Переключаем на вкладку «События», ставим нужное число и фокус в поле названия
+            if (typeof switchTab === 'function') {
+                const firstTabBtn = document.querySelector('.tab-btn');
+                switchTab('tab-events', firstTabBtn);
+            }
+            const repeatSelect = document.getElementById('repeatMode');
+            if (repeatSelect) {
+                repeatSelect.value = 'single';
+                if (typeof toggleDateInputs === 'function') toggleDateInputs();
+            }
+            const dayInput = document.getElementById('singleDayInput');
+            const nameInput = document.getElementById('eventName');
+            if (dayInput) dayInput.value = day;
+            if (nameInput) {
+                nameInput.focus();
+                nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+    }
     function editBirthday(id) {
         const b = birthdays.find(item => String(item.id) === String(id));
         if (!b) return;
