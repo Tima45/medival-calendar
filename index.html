@@ -1469,11 +1469,7 @@ async function uploadBackground(input) {
         if (modal && getComputedStyle(modal).display !== 'none') {
             if (e.key === 'Enter') {
                 e.preventDefault();
-                const saveBtn = modal.querySelector('.btn-primary, .btn-accent, button[onclick*="save"]');
-                if (saveBtn) saveBtn.click();
-            } else if (e.key === 'Escape') {
-                const closeBtn = modal.querySelector('.btn-neutral, button[onclick*="close"]');
-                if (closeBtn) closeBtn.click();
+                if (typeof addEvent === 'function') addEvent();
             }
         }
     });
@@ -1485,16 +1481,18 @@ async function uploadBackground(input) {
             loginBtn.focus();
         }
     });
+
     // Проверка сохранённого входа при открытии страницы
     (async function checkAuthSession() {
         if (authToken) {
             const ok = await loadFromCloud();
-           if (ok) {
-document.getElementById('authOverlay').style.display = 'none';
-document.getElementById('appContent').style.display = 'block';
-}
-}
-})();
+            if (ok) {
+                document.getElementById('authOverlay').style.display = 'none';
+                const appBox = document.getElementById('appContent');
+                if (appBox) appBox.style.display = 'block';
+            }
+        }
+    })();
 // --- ИСТОРИЯ ДЕЙСТВИЙ (ОТМЕНА CTRL+Z) ---
     let undoStack = [];
 
