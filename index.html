@@ -3004,7 +3004,7 @@ function deleteEvent(id, e) {
         document.getElementById('bdayNameInput').value = '';
         renderCalendar();
     }
-// --- БЫСТРОЕ ДОБАВЛЕНИЕ ПО ПЛЮСИКУ В ЯЧЕЙКЕ ---
+/// --- БЫСТРОЕ ДОБАВЛЕНИЕ ПО ПЛЮСИКУ В ЯЧЕЙКЕ (ЧЕРЕЗ МОДАЛЬНОЕ ОКНО) ---
     function openQuickAdd(day) {
         if (typeof calendarMode !== 'undefined' && calendarMode === 'birthdays') {
             const name = prompt(`Добавить день рождения на ${day} ${monthNames[currentMonthIndex]}:\nВведите имя именинника:`);
@@ -3019,36 +3019,69 @@ function deleteEvent(id, e) {
             });
             localStorage.setItem('calendarBirthdays', JSON.stringify(birthdays));
             renderCalendar();
-        } else {
-            // 1. Аккуратно открываем первую вкладку «События» (нажимая на её родную кнопку в меню)
-            const eventsTabBtn = document.querySelector('.toolbar-tabs .tab-btn, .tab-btn[onclick*="tab-events"]');
-            if (eventsTabBtn && !eventsTabBtn.classList.contains('active')) {
-                eventsTabBtn.click();
-            }
-            const eventsPane = document.getElementById('tab-events');
-            if (eventsPane) eventsPane.style.display = 'block';
-
-            // 2. Переключаем режим даты на «Одно число» и подставляем выбранный день
-            const repeatSelect = document.getElementById('repeatMode');
-            if (repeatSelect) {
-                repeatSelect.value = 'single';
-                if (typeof toggleDateInputs === 'function') toggleDateInputs();
-            }
-
-            const dayInput = document.getElementById('singleDayInput');
-            if (dayInput) dayInput.value = day;
-
-            // 3. Ставим курсор в поле названия события и подсвечиваем его
-            const nameInput = document.querySelector('#scheduleControls input[type="text"]');
-            if (nameInput) {
-                nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                setTimeout(() => {
-                    nameInput.focus();
-                    nameInput.style.boxShadow = '0 0 0 3px rgba(40, 167, 69, 0.35)';
-                    setTimeout(() => { nameInput.style.boxShadow = ''; }, 1500);
-                }, 150);
-            }
+            return;
         }
+
+        // Режим создания нового события в окне #editModal
+        editingEventId = 'NEW';
+
+        const editMonth = document.getElementById('editMonth');
+        const editYear = document.getElementById('editYear');
+        editMonth.innerHTML = '';
+        editYear.innerHTML = '';
+        monthNames.forEach((name, index) => {
+            const opt = document.createElement('option');
+            opt.value = index;
+            opt.textContent = name;
+            if (index === currentMonthIndex) opt.selected = true;
+            editMonth.appendChild(opt);
+        });
+        for (let y = 2026; y <= 2036; y++) {
+            const opt = document.createElement('option');
+            opt.value = y;
+            opt.textContent = y;
+            if (y === currentYear) opt.selected = true;
+            editYear.appendChild(opt);
+        }
+
+        document.getElementById('editDay').value = day;
+        document.getElementById('editTime').value = '19:00';
+        document.getElementById('editName').value = '';
+
+        const editType = document.getElementById('editType');
+        editType.innerHTML = '';
+        directions.forEach(dir => {
+            const opt = document.createElement('option');
+            opt.value = dir.id;
+            opt.textContent = `${dir.name} (${colorLabel(dir.color)})`;
+            editType.appendChild(opt);
+        });
+
+        const editAddress = document.getElementById('editAddress');
+        editAddress.innerHTML = '';
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = '— Без адреса —';
+        editAddress.appendChild(noneOpt);
+        addresses.forEach(addr => {
+            const opt = document.createElement('option');
+            opt.value = addr.short;
+            opt.textContent = `${addr.short} (${addr.full})`;
+            editAddress.appendChild(opt);
+        });
+
+        // Меняем заголовок окна (если у него есть h3), чтобы было понятно, что это создание
+        const modalTitle = document.querySelector('#editModal h3');
+        if (modalTitle) {
+            modalTitle.dataset.origTitle = modalTitle.dataset.origTitle || modalTitle.textContent;
+            modalTitle.textContent = 'Новое событие';
+        }
+
+        document.getElementById('editModal').classList.add('active');
+        setTimeout(() => {
+            const nameInput = document.getElementById('editName');
+            if (nameInput) nameInput.focus();
+        }, 50);
     }
     function editBirthday(id) {
         const b = birthdays.find(item => String(item.id) === String(id));
