@@ -804,6 +804,7 @@
         <button type="submit" class="btn-ui btn-primary" id="loginBtn" style="height: 40px; font-size: 1em;">Войти</button>
     </form>
 </div>
+<div id="appContent" style="display: none;">
 <!-- ЕДИНАЯ КОМПАКТНАЯ ПАНЕЛЬ УПРАВЛЕНИЯ -->
 <div class="workspace-toolbar">
     <!-- Верхняя полоса: переключатель режима + вкладки + экспорт -->
@@ -1107,7 +1108,7 @@
         </div>
     </div>
 </div>
-
+</div>
 <script>
     // --- БАЗА ДАННЫХ ---
     let events = JSON.parse(localStorage.getItem('calendarEvents')) || [];
@@ -1372,6 +1373,7 @@ async function uploadBackground(input) {
             }
 
             document.getElementById('authOverlay').style.display = 'none';
+            document.getElementById('appContent').style.display = 'block';
             await loadFromCloud();
         } catch (err) {
             console.error('Ошибка входа:', err);
@@ -1384,10 +1386,13 @@ async function uploadBackground(input) {
 
     function handleLogout() {
         authToken = null;
-        refreshToken = null;
-        localStorage.removeItem('sb_access_token');
-        localStorage.removeItem('sb_refresh_token');
-        location.reload();
+    refreshToken = null;
+    localStorage.removeItem('sb_access_token');
+    localStorage.removeItem('sb_refresh_token');
+    localStorage.removeItem('calendarEvents');
+    localStorage.removeItem('calendarBirthdays');
+    localStorage.removeItem('calendarHeaderByMonth');
+    location.reload();
     }
 // --- ВХОД И РЕДАКТИРОВАНИЕ ПО ENTER / ESC ---
     document.addEventListener('keydown', function(e) {
@@ -1428,6 +1433,7 @@ async function uploadBackground(input) {
             const ok = await loadFromCloud();
            if (ok) {
 document.getElementById('authOverlay').style.display = 'none';
+document.getElementById('appContent').style.display = 'block';
 }
 }
 })();
@@ -3101,7 +3107,7 @@ function deleteEvent(id, e) {
     renderDirections();
     renderAddresses();
     buildCalendarDays();
-    renderCalendar();
+   // renderCalendar();
     loadHeaderSettings();
 // --- ИКОНКА ВО ВКЛАДКЕ БРАУЗЕРА (FAVICON PNG) ---
     (function setCalendarFavicon() {
