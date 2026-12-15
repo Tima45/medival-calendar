@@ -3020,22 +3020,33 @@ function deleteEvent(id, e) {
             localStorage.setItem('calendarBirthdays', JSON.stringify(birthdays));
             renderCalendar();
         } else {
-            // Переключаем на вкладку «События», ставим нужное число и фокус в поле названия
-            if (typeof switchTab === 'function') {
-                const firstTabBtn = document.querySelector('.tab-btn');
-                switchTab('tab-events', firstTabBtn);
+            // 1. Аккуратно открываем первую вкладку «События» (нажимая на её родную кнопку в меню)
+            const eventsTabBtn = document.querySelector('.toolbar-tabs .tab-btn, .tab-btn[onclick*="tab-events"]');
+            if (eventsTabBtn && !eventsTabBtn.classList.contains('active')) {
+                eventsTabBtn.click();
             }
+            const eventsPane = document.getElementById('tab-events');
+            if (eventsPane) eventsPane.style.display = 'block';
+
+            // 2. Переключаем режим даты на «Одно число» и подставляем выбранный день
             const repeatSelect = document.getElementById('repeatMode');
             if (repeatSelect) {
                 repeatSelect.value = 'single';
                 if (typeof toggleDateInputs === 'function') toggleDateInputs();
             }
+
             const dayInput = document.getElementById('singleDayInput');
-            const nameInput = document.getElementById('eventName');
             if (dayInput) dayInput.value = day;
+
+            // 3. Ставим курсор в поле названия события и подсвечиваем его
+            const nameInput = document.querySelector('#scheduleControls input[type="text"]');
             if (nameInput) {
-                nameInput.focus();
                 nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => {
+                    nameInput.focus();
+                    nameInput.style.boxShadow = '0 0 0 3px rgba(40, 167, 69, 0.35)';
+                    setTimeout(() => { nameInput.style.boxShadow = ''; }, 1500);
+                }, 150);
             }
         }
     }
