@@ -1464,16 +1464,7 @@ async function uploadBackground(input) {
             }
         }
     });
-        // 2. Окно редактирования события (Enter — сохранить, Esc — закрыть)
-        const modal = document.getElementById('editModal');
-        if (modal && getComputedStyle(modal).display !== 'none') {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                if (typeof addEvent === 'function') addEvent();
-            }
-        }
-    });
-
+        
     window.addEventListener('load', function() {
         const authOverlay = document.getElementById('authOverlay');
         const loginBtn = document.getElementById('loginBtn');
