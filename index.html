@@ -1168,6 +1168,18 @@
 </div>
 </div>
 <script>
+    // --- БЕЗОПАСНЫЙ ВЫВОД ДАННЫХ ---
+    // Всё, что ввёл пользователь или пришло из облака/файла, перед вставкой в innerHTML
+    // пропускаем через эти функции, иначе в название события можно подложить скрипт (XSS).
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+    }
+    function safeColor(value) {
+        return /^#[0-9a-f]{3,8}$/i.test(value) ? value : '#6c757d';
+    }
+
     // --- БАЗА ДАННЫХ ---
     let events = JSON.parse(localStorage.getItem('calendarEvents')) || [];
     let birthdays = JSON.parse(localStorage.getItem('calendarBirthdays')) || [];
@@ -1250,21 +1262,28 @@ async function uploadBackground(input) {
         const file = input.files[0];
         if (!file) return;
 
+        // Только обычные картинки (без SVG/HTML) и не больше 10 МБ
+        const allowedImageTypes = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+        const ext = allowedImageTypes[file.type];
+        if (!ext || file.size > 10 * 1024 * 1024) {
+            alert('Можно загрузить JPG, PNG, WebP или GIF размером до 10 МБ.');
+            input.value = '';
+            return;
+        }
+
         // Жёстко блокируем фоновую перезагрузку на время загрузки фото
         if (typeof isSyncingNow !== 'undefined') isSyncingNow = true;
         if (typeof lastLocalEditTime !== 'undefined') lastLocalEditTime = Date.now() + 15000;
 
         setCloudStatus('⏳ Фото...', '#fd7e14');
         try {
-            const ext = file.name.split('.').pop() || 'jpg';
             const fileName = `${getMonthKey()}_${Date.now()}.${ext}`;
             const uploadUrl = `${SUPABASE_URL}/storage/v1/object/calendar-images/${fileName}`;
 
             const res = await fetchWithAutoRefresh(uploadUrl, {
                 method: 'POST',
                 headers: {
-                    'Content-Type': file.type || 'image/jpeg',
-                    'x-upsert': 'true'
+                    'Content-Type': file.type
                 },
                 body: file
             });
@@ -1430,9 +1449,13 @@ async function uploadBackground(input) {
                 origSetItem('sb_refresh_token', refreshToken);
             }
 
+            // Показываем календарь только после успешной загрузки: иначе правка пустого
+            // календаря перезаписала бы данные в облаке
+            if (!await loadFromCloud()) {
+                throw new Error('Не удалось загрузить календарь. Попробуйте ещё раз.');
+            }
             document.getElementById('authOverlay').style.display = 'none';
             document.getElementById('appContent').style.display = 'block';
-            await loadFromCloud();
         } catch (err) {
             console.error('Ошибка входа:', err);
             errBox.textContent = err.message;
@@ -1442,15 +1465,26 @@ async function uploadBackground(input) {
         }
     }
 
-    function handleLogout() {
+    async function handleLogout() {
+        // Отзываем сессию на сервере, чтобы refresh_token перестал работать.
+        // scope=local — только этот браузер, остальные устройства не разлогинит.
+        // Если сети нет, ждём не больше 3 секунд и всё равно выходим.
+        if (authToken) {
+            try {
+                await Promise.race([
+                    fetchWithAutoRefresh(`${SUPABASE_URL}/auth/v1/logout?scope=local`, { method: 'POST' }),
+                    new Promise(resolve => setTimeout(resolve, 3000))
+                ]);
+            } catch (err) {
+                console.warn('Не удалось отозвать сессию на сервере:', err);
+            }
+        }
         authToken = null;
-    refreshToken = null;
-    localStorage.removeItem('sb_access_token');
-    localStorage.removeItem('sb_refresh_token');
-    localStorage.removeItem('calendarEvents');
-    localStorage.removeItem('calendarBirthdays');
-    localStorage.removeItem('calendarHeaderByMonth');
-    location.reload();
+        refreshToken = null;
+        ['sb_access_token', 'sb_refresh_token', 'calendarEvents', 'calendarBirthdays',
+         'calendarHeaderByMonth', 'calendarAddresses', 'calendarDirections']
+            .forEach(key => localStorage.removeItem(key));
+        location.reload();
     }
 // --- ВХОД, РЕДАКТИРОВАНИЕ И ДОБАВЛЕНИЕ ПО ENTER / ESC ---
     document.addEventListener('keydown', function(e) {
@@ -1768,7 +1802,7 @@ async function uploadBackground(input) {
             seen.add(legendName);
             const item = document.createElement('div');
             item.className = 'legend-item';
-            item.innerHTML = `<div class="dot" style="background:${dir.color};"></div> ${legendName}`;
+            item.innerHTML = `<div class="dot" style="background:${safeColor(dir.color)};"></div> ${escapeHtml(legendName)}`;
             legend.appendChild(item);
         });
 
@@ -1779,16 +1813,16 @@ async function uploadBackground(input) {
             if (editingDirectionIndex === index) {
                 chip.className = 'addr-chip';
                 chip.innerHTML = `
-                    <input type="text" id="editDirName${index}" value="${dir.name}" style="width: 160px;">
-                    <input type="color" id="editDirColor${index}" value="${dir.color}">
+                    <input type="text" id="editDirName${index}" value="${escapeHtml(dir.name)}" style="width: 160px;">
+                    <input type="color" id="editDirColor${index}" value="${safeColor(dir.color)}">
                     <button class="edit-chip save-btn" onclick="saveEditDirection(${index})" title="Сохранить">✓</button>
                     <button class="edit-chip cancel-btn" onclick="cancelEditDirection()" title="Отмена">✕</button>
                 `;
             } else {
                 chip.className = 'addr-chip';
                 chip.innerHTML = `
-                    <span class="dir-color-dot" style="background:${dir.color};"></span>
-                    <span><b>${dir.name}</b> <span class="color-label">(${colorLabel(dir.color)})</span></span>
+                    <span class="dir-color-dot" style="background:${safeColor(dir.color)};"></span>
+                    <span><b>${escapeHtml(dir.name)}</b> <span class="color-label">(${escapeHtml(colorLabel(dir.color))})</span></span>
                     <button class="edit-chip" onclick="startEditDirection(${index})" title="Редактировать">✎</button>
                     <button class="del-chip" onclick="deleteDirection(${index})" title="Удалить">×</button>
                 `;
@@ -1885,7 +1919,7 @@ async function uploadBackground(input) {
         footerList.innerHTML = '';
         addresses.forEach(addr => {
             const li = document.createElement('li');
-            li.innerHTML = `<span class="address-tag">${addr.short}</span> ${addr.full}`;
+            li.innerHTML = `<span class="address-tag">${escapeHtml(addr.short)}</span> ${escapeHtml(addr.full)}`;
             footerList.appendChild(li);
         });
         const managerList = document.getElementById('addressManagerList');
@@ -1895,14 +1929,14 @@ async function uploadBackground(input) {
             chip.className = 'addr-chip';
             if (editingAddressIndex === index) {
                 chip.innerHTML = `
-                    <input type="text" id="editAddrShort${index}" value="${addr.short}" style="width: 90px;">
-                    <input type="text" id="editAddrFull${index}" value="${addr.full}" style="width: 220px;">
+                    <input type="text" id="editAddrShort${index}" value="${escapeHtml(addr.short)}" style="width: 90px;">
+                    <input type="text" id="editAddrFull${index}" value="${escapeHtml(addr.full)}" style="width: 220px;">
                     <button class="edit-chip save-btn" onclick="saveEditAddress(${index})" title="Сохранить">✓</button>
                     <button class="edit-chip cancel-btn" onclick="cancelEditAddress()" title="Отмена">✕</button>
                 `;
             } else {
                 chip.innerHTML = `
-                    <span><b>${addr.short}</b> — ${addr.full}</span>
+                    <span><b>${escapeHtml(addr.short)}</b> — ${escapeHtml(addr.full)}</span>
                     <button class="edit-chip" onclick="startEditAddress(${index})" title="Редактировать">✎</button>
                     <button class="del-chip" onclick="deleteAddress(${index})" title="Удалить">×</button>
                 `;
@@ -2321,7 +2355,7 @@ async function uploadBackground(input) {
             const monthName = monthNamesRus[currentMonthIndex];
             monthBdays.forEach(b => {
                 const li = document.createElement('li');
-                li.innerHTML = `<span style="color:#c2185b;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -2px; flex-shrink: 0;"><path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"></path><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"></path><path d="M2 21h20"></path><path d="M7 8v3"></path><path d="M12 8v3"></path><path d="M17 8v3"></path><path d="M7 4h.01"></path><path d="M12 4h.01"></path><path d="M17 4h.01"></path></svg></span> <b>${b.day} ${monthName}</b> — ${b.name}`;
+                li.innerHTML = `<span style="color:#c2185b;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -2px; flex-shrink: 0;"><path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"></path><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"></path><path d="M2 21h20"></path><path d="M7 8v3"></path><path d="M12 8v3"></path><path d="M17 8v3"></path><path d="M7 4h.01"></path><path d="M12 4h.01"></path><path d="M17 4h.01"></path></svg></span> <b>${escapeHtml(b.day)} ${monthName}</b> — ${escapeHtml(b.name)}`;
                 notesList.appendChild(li);
             });
             return;
@@ -2439,11 +2473,11 @@ async function uploadBackground(input) {
                                 <path d="M12 4h.01"></path>
                                 <path d="M17 4h.01"></path>
                             </svg>
-                            <span style="color:#222;">${b.name}</span>
+                            <span style="color:#222;">${escapeHtml(b.name)}</span>
                         </span>
                         <div class="event-actions" onmousedown="event.stopPropagation()">
-                            <button class="action-btn edit-btn" onclick="editBirthday(${b.id})" title="Редактировать">✎</button>
-                            <button type="button" class="action-btn delete-btn" onclick="deleteEvent('${b.id}', event)" title="Удалить">×</button>
+                            <button class="action-btn edit-btn" onclick="editBirthday(${Number(b.id)})" title="Редактировать">✎</button>
+                            <button type="button" class="action-btn delete-btn" onclick="deleteEvent('${Number(b.id)}', event)" title="Удалить">×</button>
                         </div>
                     `;
 
@@ -2479,13 +2513,13 @@ async function uploadBackground(input) {
                     evDiv.draggable = true;
                     evDiv.dataset.eventId = ev.id;
 
-                    const addressHtml = ev.address ? ` <br><span class="address-tag">${ev.address}</span>` : '';
+                    const addressHtml = ev.address ? ` <br><span class="address-tag">${escapeHtml(ev.address)}</span>` : '';
                     evDiv.innerHTML = `
-                        <strong>${ev.time}</strong>${ev.name}${addressHtml}
+                        <strong>${escapeHtml(ev.time)}</strong>${escapeHtml(ev.name)}${addressHtml}
                         <div class="event-actions" onmousedown="event.stopPropagation()">
-                            <button type="button" class="action-btn" style="color:#28a745;" onclick="duplicateEvent(${ev.id})" title="Дублировать событие">⧉</button>
-                            <button type="button" class="action-btn edit-btn" onclick="openEditModal(${ev.id})" title="Редактировать">✎</button>
-                            <button type="button" class="action-btn delete-btn" onclick="deleteEvent('${ev.id}', event)" title="Удалить">×</button>
+                            <button type="button" class="action-btn" style="color:#28a745;" onclick="duplicateEvent(${Number(ev.id)})" title="Дублировать событие">⧉</button>
+                            <button type="button" class="action-btn edit-btn" onclick="openEditModal(${Number(ev.id)})" title="Редактировать">✎</button>
+                            <button type="button" class="action-btn delete-btn" onclick="deleteEvent('${Number(ev.id)}', event)" title="Удалить">×</button>
                         </div>
                     `;
 
