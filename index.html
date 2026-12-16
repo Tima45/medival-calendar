@@ -843,7 +843,7 @@
     @media screen and (max-width: 768px) {
         body { padding: 8px; }
 
-        /* Панель управления: месяц, режим, действия, вкладки */
+        /* Панель управления: аккаунт, месяц, режим, действия, вкладки */
         .workspace-toolbar { width: 100%; margin-bottom: 10px; }
         .toolbar-nav { padding: 8px; gap: 8px; }
         .toolbar-nav > div:first-child { display: contents !important; }
@@ -853,9 +853,10 @@
         .toolbar-month-nav .btn-ui, .toolbar-month-nav select { height: 44px !important; font-size: 16px; }
         .mode-switcher { order: 2; display: flex; width: 100%; margin: 0; box-sizing: border-box; }
         .mode-btn { flex: 1; height: 38px; justify-content: center; white-space: nowrap; }
-        .toolbar-global-actions { order: 3; width: 100%; flex-wrap: wrap; padding: 0; }
-        .toolbar-global-actions .btn-ui { flex: 1 0 auto; min-width: 40px; height: 40px; }
-        .cloud-status { flex: 1 0 auto; justify-content: center; }
+        .toolbar-global-actions { display: contents; }
+        .toolbar-global-actions .btn-ui { order: 3; flex: 1 0 auto; min-width: 40px; height: 40px; }
+        .toolbar-global-actions .account-btn { order: 0; flex: 0 0 auto; min-width: 48px; }
+        .cloud-status { order: 0; flex: 1; }
         .toolbar-tabs { order: 4; width: calc(100% + 16px); margin: 0 -8px -8px; border-top: 1px solid #e9ecef; }
         .tab-btn { flex: 1; justify-content: center; min-height: 44px; }
 
@@ -1002,10 +1003,10 @@
             <input type="file" id="importBackupInput" accept=".json" style="display: none;" onchange="importBackup(this)">
 
             <span class="cloud-status" id="cloudStatus" title="Статус синхронизации с облаком">✓ Облако</span>
-            <button type="button" class="btn-ui btn-neutral" onclick="changeUserPassword()" title="Сменить мой пароль" style="padding: 0 8px;">
+            <button type="button" class="btn-ui btn-neutral account-btn" onclick="changeUserPassword()" title="Сменить мой пароль" style="padding: 0 8px;">
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
 </button>
-            <button type="button" class="btn-ui btn-neutral" onclick="handleLogout()" title="Выйти из аккаунта" style="padding: 0 8px;">Выйти</button>
+            <button type="button" class="btn-ui btn-neutral account-btn" onclick="handleLogout()" title="Выйти из аккаунта" style="padding: 0 8px;">Выйти</button>
 
 
         </div>
