@@ -825,6 +825,110 @@
     .exporting .add-cell-btn {
         display: none !important;
     }
+    /* --- НЕШИРОКИЕ ЭКРАНЫ: кнопки панели переносятся, а не обрезаются --- */
+    @media screen and (max-width: 1200px) {
+        .toolbar-nav { flex-wrap: wrap; padding: 4px 8px; }
+    }
+    /* Сенсорный экран: наведения нет, поэтому «+» виден всегда */
+    @media (hover: none) {
+        .add-cell-btn { opacity: 1; }
+    }
+
+    /* --- МОБИЛЬНАЯ ВЕРСИЯ --- */
+    /* !important здесь нужен, чтобы перебить стили, заданные прямо в разметке */
+    @media screen and (max-width: 768px) {
+        body { padding: 8px; }
+
+        /* Панель управления: месяц, режим, действия, вкладки */
+        .workspace-toolbar { width: 100%; margin-bottom: 10px; }
+        .toolbar-nav { padding: 8px; gap: 8px; }
+        .toolbar-nav > div:first-child { display: contents !important; }
+        .toolbar-month-nav { order: 1; width: 100%; gap: 8px !important; }
+        .toolbar-month-nav .btn-ui { width: 44px; }
+        .toolbar-month-nav select { flex: 1; min-width: 0; }
+        .toolbar-month-nav .btn-ui, .toolbar-month-nav select { height: 44px !important; font-size: 16px; }
+        .mode-switcher { order: 2; display: flex; width: 100%; margin: 0; box-sizing: border-box; }
+        .mode-btn { flex: 1; height: 38px; justify-content: center; white-space: nowrap; }
+        .toolbar-global-actions { order: 3; width: 100%; flex-wrap: wrap; padding: 0; }
+        .toolbar-global-actions .btn-ui { flex: 1 0 auto; min-width: 40px; height: 40px; }
+        .cloud-status { flex: 1 0 auto; justify-content: center; }
+        .toolbar-tabs { order: 4; width: calc(100% + 16px); margin: 0 -8px -8px; border-top: 1px solid #e9ecef; }
+        .tab-btn { flex: 1; justify-content: center; min-height: 44px; }
+
+        /* Форма вкладки свёрнута, пока её не открыли */
+        .workspace-toolbar:not(.panel-open) .tab-pane { display: none; }
+        .workspace-toolbar:not(.panel-open) .tab-btn.active { background: transparent; border-bottom-color: transparent; color: #495057; }
+        .tab-pane { padding: 12px; }
+
+        /* Поля формы во всю ширину. Шрифт 16px: с меньшим iPhone приближает страницу при вводе */
+        .panel-group { width: 100%; flex-wrap: wrap; }
+        #scheduleControls .panel-group > label:first-child,
+        #birthdayControls .panel-group > label:first-child { width: 104px; white-space: normal; }
+        #birthdayControls { width: 100%; }
+        #birthdayControls .btn-ui { flex: 1 0 auto; }
+        .panel-card input[type="text"], .panel-card input[type="number"], .panel-card select {
+            flex: 1; min-width: 0; width: auto !important; max-width: none !important; height: 42px; font-size: 16px;
+        }
+        #tab-dicts .panel-card input[type="text"] { flex: 1 1 60%; }
+        #tab-dicts .panel-title { width: 100%; }
+        .panel-card input[type="range"] { flex: 1; min-width: 75px; width: auto !important; height: 36px; }
+        .panel-card input[type="color"] { height: 42px; width: 44px; }
+        .panel-card .btn-ui { height: 42px; }
+        .radio-inline { flex: 1; height: 42px; justify-content: space-around; }
+        .events-actions-left, .events-actions-right { width: 100%; }
+        .events-actions-left .btn-ui, .events-actions-right .btn-ui { flex: 1 0 auto; }
+        .addr-chip { max-width: 100%; box-sizing: border-box; flex-wrap: wrap; }
+        .addr-chip .edit-chip, .addr-chip .del-chip { min-width: 34px; min-height: 34px; font-size: 1.2em; }
+
+        /* Шапка: логотип уменьшается вместе со своим сдвигом и масштабом */
+        .calendar-container { margin-bottom: 8px; }
+        .header { min-height: 110px; padding: 10px 16px; box-sizing: border-box; }
+        .logo-img { zoom: 0.4; }
+        .month-title h1 { font-size: clamp(22px, 7.5vw, 44px) !important; letter-spacing: 1px; }
+        .legend { gap: 6px 12px; padding: 10px; }
+        .legend-item { font-size: 0.8em; }
+        .dot { width: 10px; height: 10px; margin-right: 5px; }
+
+        /* Вместо сетки на 7 колонок — список дней */
+        .grid { grid-template-columns: minmax(0, 1fr); }
+        .grid > .day-header, .day.empty { display: none; }
+        .day { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 6px; min-height: 0; padding: 6px 8px; }
+        .day.drag-over { padding: 4px 6px; }
+        .day .day-header {
+            grid-row: 1 / span 50; flex-direction: column; align-self: start; justify-content: flex-start;
+            gap: 4px; margin: 0; padding: 0; background: transparent;
+        }
+        .day .date { margin: 0; font-size: 1.15em; line-height: 1.1; color: #333; text-align: center; }
+        .day .date::after { content: attr(data-weekday); display: block; font-size: 0.65em; color: #888; }
+        .day.weekend .date, .day.weekend .date::after { color: #c2185b; }
+        .add-cell-btn { width: 44px; height: 32px; padding: 0; font-size: 18px; opacity: 1; }
+        /* Пустой день занимает одну строку */
+        .day:not(:has(.event)) { grid-template-columns: minmax(0, 1fr); }
+        .day:not(:has(.event)) .day-header { flex-direction: row; justify-content: space-between; }
+        .day:not(:has(.event)) .date { width: 52px; }
+
+        /* Карточка события: кнопки всегда видны и не закрывают текст */
+        .event {
+            grid-column: 2; font-size: 0.95em; min-height: 48px; padding: 6px 122px 6px 8px; cursor: default;
+            box-sizing: border-box; overflow-wrap: anywhere;
+        }
+        .event + .event { margin-top: 6px; }
+        .event strong { display: inline; margin-right: 6px; }
+        .event .event-actions { display: flex; gap: 4px; top: 50%; right: 6px; transform: translateY(-50%); }
+        .event .action-btn { width: 34px; height: 34px; padding: 0; font-size: 16px; }
+        .event.birthday-card { display: flex; align-items: center; padding-right: 84px; }
+
+        .footer { grid-template-columns: minmax(0, 1fr) !important; padding: 14px; }
+        .address-list { grid-template-columns: minmax(0, 1fr); }
+
+        /* Окна редактирования */
+        .modal-content { width: calc(100% - 16px); padding: 18px 16px; max-height: 94vh; max-height: 94dvh; box-sizing: border-box; }
+        .modal-content .form-group { margin-bottom: 10px; }
+        .form-group input, .form-group select { font-size: 16px; height: 44px; box-sizing: border-box; width: 100%; }
+        .modal-content .modal-actions { margin-top: 14px; }
+        .modal-content .modal-actions button { flex: 1; min-height: 46px; }
+        .auth-card input { font-size: 16px; }
+    }
 </style>
 </head>
 <body>
@@ -1856,6 +1960,16 @@ async function uploadBackground(input) {
         if (targetPane) targetPane.classList.add('active');
         if (btn) btn.classList.add('active');
     }
+
+    // На телефоне форма вкладки открывается нажатием на вкладку и сворачивается повторным нажатием.
+    // Фаза capture: нужно узнать, была ли вкладка активна, до того как сработает switchTab
+    document.querySelector('.toolbar-tabs').addEventListener('click', e => {
+        const btn = e.target.closest('.tab-btn');
+        if (!btn) return;
+        const toolbar = document.querySelector('.workspace-toolbar');
+        const isOpen = toolbar.classList.contains('panel-open') && btn.classList.contains('active');
+        toolbar.classList.toggle('panel-open', !isOpen);
+    }, true);
     // --- ЦВЕТА ---
     function hexToRgb(hex) {
         let h = hex.replace('#', '');
@@ -2589,6 +2703,7 @@ async function uploadBackground(input) {
             const dateDiv = document.createElement('div');
             dateDiv.className = 'date';
             dateDiv.innerText = dayInfo.date;
+            dateDiv.dataset.weekday = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][dayOfWeek]; // для мобильного списка
 
             const addBtn = document.createElement('button');
             addBtn.type = 'button';
