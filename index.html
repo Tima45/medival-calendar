@@ -1271,10 +1271,6 @@ async function uploadBackground(input) {
             return;
         }
 
-        // Жёстко блокируем фоновую перезагрузку на время загрузки фото
-        if (typeof isSyncingNow !== 'undefined') isSyncingNow = true;
-        if (typeof lastLocalEditTime !== 'undefined') lastLocalEditTime = Date.now() + 15000;
-
         setCloudStatus('⏳ Фото...', '#fd7e14');
         try {
             const fileName = `${getMonthKey()}_${Date.now()}.${ext}`;
@@ -1297,21 +1293,22 @@ async function uploadBackground(input) {
             
             // Сразу рисуем картинку на экране и сохраняем в облако
             applyHeaderImage(publicUrl);
-            await saveMonthHeaderSetting('bgImage', publicUrl);
+            saveMonthHeaderSetting('bgImage', publicUrl);
         } catch (err) {
             console.error(err);
             alert('Ошибка загрузки картинки в облако: ' + err.message);
             setCloudStatus('Ошибка', '#dc3545');
-        } finally {
-            if (typeof lastLocalEditTime !== 'undefined') lastLocalEditTime = Date.now();
-            setTimeout(() => {
-                if (typeof isSyncingNow !== 'undefined') isSyncingNow = false;
-            }, 2500);
         }
         input.value = '';
     }
 
     let syncTimer = null;
+    let syncRunning = false;
+    let cloudBase = null;      // последняя общая с облаком версия данных (null — ещё не загружали)
+    let cloudVersion = null;   // её updated_at
+    let cloudRowExists = false;
+    let cloudExtra = {};       // поля, о которых эта версия страницы не знает: сохраняем как есть
+    let applyingHeaderSettings = false;
     const origSetItem = localStorage.setItem.bind(localStorage);
     localStorage.setItem = function(key, val) {
         origSetItem(key, val);
@@ -1333,80 +1330,244 @@ async function uploadBackground(input) {
         }
     }
 
-    function syncToCloud() {
-        if (!authToken) return;
-        setCloudStatus('⏳...', '#fd7e14');
+    // --- СИНХРОНИЗАЦИЯ БЕЗ ПОТЕРИ ЧУЖИХ ПРАВОК ---
+    // Календарь лежит в облаке одной строкой. Записываем её, только если с момента нашей
+    // последней загрузки её никто не менял (сверяем updated_at). Если меняли — забираем
+    // чужую версию, объединяем с нашими правками по отдельным событиям и пробуем снова.
+
+    // Сравнимая строка: порядок полей не важен (база хранит их в своём порядке)
+    function canon(value) {
+        return JSON.stringify(value, (key, v) =>
+            v && typeof v === 'object' && !Array.isArray(v)
+                ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+                : v
+        );
+    }
+
+    // У каждой записи должен быть свой числовой id. Для старых записей без id вычисляем его
+    // из содержимого, чтобы у всех администраторов он получился одинаковым.
+    function normalizeItems(items) {
+        const seen = new Set();
+        return (Array.isArray(items) ? items : []).filter(Boolean).map(item => {
+            let id = Number(item.id);
+            if (!id || !Number.isFinite(id) || seen.has(id)) {
+                id = 7;
+                for (const ch of canon(item)) id = (id * 31 + ch.codePointAt(0)) % 4294967291;
+                while (!id || seen.has(id)) id++;
+            }
+            seen.add(id);
+            return { ...item, id };
+        });
+    }
+
+    // Трёхстороннее объединение: base — общая старая версия, local — наша, remote — чужая.
+    // Что мы не трогали, берём из remote; что изменили сами — из local.
+    function mergeFields(base, local, remote, groups = []) {
+        base = base || {};
+        const result = {};
+        const grouped = new Set(groups.flat());
+        const keys = new Set([...Object.keys(remote), ...Object.keys(local)].filter(k => !grouped.has(k)));
+        // Группа полей (например, дата) берётся целиком с одной стороны
+        for (const group of [...groups, ...[...keys].map(k => [k])]) {
+            const source = group.some(k => canon(local[k]) !== canon(base[k])) ? local : remote;
+            group.forEach(k => { if (source[k] !== undefined) result[k] = source[k]; });
+        }
+        return result;
+    }
+
+    function mergeItems(base, local, remote, keyOf, groups) {
+        const index = items => {
+            const map = new Map();
+            items.forEach(item => {
+                const key = String(keyOf(item));
+                let n = 0;
+                while (map.has(key + '#' + n)) n++;
+                map.set(key + '#' + n, item);
+            });
+            return map;
+        };
+        const b = index(base), l = index(local), r = index(remote);
+        const result = [];
+        r.forEach((item, key) => {
+            if (l.has(key)) result.push(mergeFields(b.get(key), l.get(key), item, groups));
+            // Мы удалили, а коллега тем временем изменил — оставляем изменённое
+            else if (!b.has(key) || canon(item) !== canon(b.get(key))) result.push(item);
+        });
+        l.forEach((item, key) => {
+            if (r.has(key)) return;
+            // Новое у нас — добавляем; коллега удалил, а мы изменили — оставляем
+            if (!b.has(key) || canon(item) !== canon(b.get(key))) result.push(item);
+        });
+        return result;
+    }
+
+    const mergeEvents = (base, local, remote) =>
+        mergeItems(base, local, remote, item => item.id, [['day', 'month', 'year']]);
+
+    function mergeHeaders(base, local, remote) {
+        const result = {};
+        new Set([...Object.keys(remote), ...Object.keys(local)]).forEach(month => {
+            result[month] = mergeFields(base[month], local[month] || {}, remote[month] || {});
+        });
+        return result;
+    }
+
+    function mergeCalendar(base, local, remote) {
+        return {
+            events: mergeEvents(base.events, local.events, remote.events),
+            birthdays: mergeEvents(base.birthdays, local.birthdays, remote.birthdays),
+            addresses: mergeItems(base.addresses, local.addresses, remote.addresses, a => a.short),
+            directions: mergeItems(base.directions, local.directions, remote.directions, d => d.id),
+            headerByMonth: mergeHeaders(base.headerByMonth, local.headerByMonth, remote.headerByMonth)
+        };
+    }
+
+    function localSnapshot() {
+        return JSON.parse(JSON.stringify({
+            events, birthdays, addresses, directions, headerByMonth: cloudHeaderSettings || {}
+        }));
+    }
+
+    function hasUnsavedChanges() {
+        return cloudBase !== null && canon(localSnapshot()) !== canon(cloudBase);
+    }
+
+    // Пока открыто окно или строка редактирования, данные под руками не меняем
+    function isUserEditing() {
+        return !!document.querySelector('.modal-overlay.active')
+            || editingDirectionIndex !== null || editingAddressIndex !== null;
+    }
+
+    function askToLoginAgain() {
+        setCloudStatus('Войдите снова', '#dc3545');
+        document.getElementById('authOverlay').style.display = 'flex';
+    }
+
+    // Запрос к строке календаря. null — нужно войти заново, иначе массив строк
+    async function cloudRequest(query, options) {
+        const res = await fetchWithAutoRefresh(`${SUPABASE_URL}/rest/v1/calendar_store${query}`, options);
+        if (res.status === 401 || res.status === 403) {
+            askToLoginAgain();
+            return null;
+        }
+        if (res.status === 409) return [];   // строку только что создал кто-то другой
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+    }
+
+    // Принимает версию из облака, сохраняя наши ещё не отправленные правки
+    function adoptCloudRow(row) {
+        const { events: ev, birthdays: bd, addresses: ad, directions: di, headerByMonth, ...extra } = (row && row.data) || {};
+        const remote = {
+            events: normalizeItems(ev),
+            birthdays: normalizeItems(bd),
+            addresses: Array.isArray(ad) ? ad : [],
+            directions: Array.isArray(di) ? di : [],
+            headerByMonth: headerByMonth || {}
+        };
+        const local = localSnapshot();
+        let next;
+        if (cloudBase) {
+            next = mergeCalendar(cloudBase, local, remote);
+            // Отмена (Ctrl+Z) должна откатывать только наши действия, а не правки коллег
+            undoStack = undoStack.map(step => ({
+                events: JSON.stringify(mergeEvents(local.events, JSON.parse(step.events), next.events)),
+                birthdays: JSON.stringify(mergeEvents(local.birthdays, JSON.parse(step.birthdays), next.birthdays))
+            }));
+        } else {
+            next = {
+                events: Array.isArray(ev) ? remote.events : normalizeItems(local.events),
+                birthdays: Array.isArray(bd) ? remote.birthdays : normalizeItems(local.birthdays),
+                addresses: remote.addresses.length ? remote.addresses : local.addresses,
+                directions: remote.directions.length ? remote.directions : local.directions,
+                headerByMonth: headerByMonth || local.headerByMonth
+            };
+        }
+        cloudBase = JSON.parse(JSON.stringify(remote));
+        cloudVersion = row ? row.updated_at : null;
+        cloudRowExists = !!row;
+        cloudExtra = extra;
+
+        events = next.events;
+        birthdays = next.birthdays;
+        addresses = next.addresses;
+        directions = next.directions;
+        cloudHeaderSettings = next.headerByMonth;
+        origSetItem('calendarHeaderByMonth', JSON.stringify(cloudHeaderSettings));
+
+        renderDirections();
+        renderAddresses();
+        renderCalendar();
+        loadHeaderSettings();
+    }
+
+    function syncToCloud(delay = 500) {
+        if (!authToken || !cloudBase) return;
         clearTimeout(syncTimer);
-        syncTimer = setTimeout(async () => {
-            try {
-                const payload = {
-                    events: events,
-                    birthdays: birthdays,
-                    addresses: addresses,
-                    directions: directions,
-                    headerByMonth: cloudHeaderSettings
-                };
+        syncTimer = setTimeout(() => {
+            syncTimer = null;
+            pushChanges();
+        }, delay);
+    }
 
-                const res = await fetchWithAutoRefresh(`${SUPABASE_URL}/rest/v1/calendar_store?on_conflict=id`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Prefer': 'resolution=merge-duplicates'
-                    },
-                    body: JSON.stringify({
-                        id: 'main',
-                        data: payload,
-                        updated_at: new Date().toISOString()
-                    })
-                });
+    async function pushChanges() {
+        if (syncRunning) return;   // текущий цикл сам заметит новые правки
+        syncRunning = true;
+        try {
+            for (let attempt = 0; hasUnsavedChanges(); attempt++) {
+                if (attempt >= 10) throw new Error('Слишком много одновременных правок');
+                setCloudStatus('⏳...', '#fd7e14');
 
-                if (res.status === 401 || res.status === 403) {
-                    setCloudStatus('Войдите снова', '#dc3545');
-                    document.getElementById('authOverlay').style.display = 'flex';
+                const sent = localSnapshot();
+                const body = { data: { ...cloudExtra, ...sent }, updated_at: new Date().toISOString() };
+                const versionFilter = cloudVersion ? 'eq.' + encodeURIComponent(cloudVersion) : 'is.null';
+                const headers = { 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+                const saved = cloudRowExists
+                    ? await cloudRequest(`?id=eq.main&updated_at=${versionFilter}&select=updated_at`,
+                        { method: 'PATCH', headers, body: JSON.stringify(body) })
+                    : await cloudRequest('?select=updated_at',
+                        { method: 'POST', headers, body: JSON.stringify({ id: 'main', ...body }) });
+                if (!saved) return;
+
+                if (saved.length > 0) {
+                    cloudBase = sent;
+                    cloudVersion = saved[0].updated_at;
+                    cloudRowExists = true;
+                    continue;
+                }
+
+                // Ничего не записалось: календарь успел изменить кто-то другой
+                const rows = await cloudRequest('?id=eq.main&select=data,updated_at');
+                if (!rows) return;
+                if (cloudRowExists && rows[0] && rows[0].updated_at === cloudVersion) {
+                    throw new Error('Нет прав на изменение календаря');
+                }
+                if (isUserEditing()) {
+                    syncToCloud(2000);   // дождёмся, пока пользователь закончит редактирование
                     return;
                 }
-                if (!res.ok) throw new Error('HTTP ' + res.status);
-                setCloudStatus('✓ Облако', '#28a745');
-            } catch (err) {
-                console.error('Ошибка синхронизации:', err);
-                setCloudStatus('Ошибка сети', '#dc3545');
+                adoptCloudRow(rows[0]);
             }
-        }, 500);
+            setCloudStatus('✓ Облако', '#28a745');
+        } catch (err) {
+            // Правки остаются на экране, следующая фоновая проверка попробует отправить их снова
+            console.error('Ошибка синхронизации:', err);
+            setCloudStatus('Не сохранено', '#dc3545');
+        } finally {
+            syncRunning = false;
+        }
     }
 
     async function loadFromCloud() {
         if (!authToken) return false;
         setCloudStatus('⏳...', '#fd7e14');
         try {
-            const res = await fetchWithAutoRefresh(`${SUPABASE_URL}/rest/v1/calendar_store?id=eq.main&select=data`);
-
-            if (res.status === 401 || res.status === 403) {
-                setCloudStatus('Войдите снова', '#dc3545');
-                document.getElementById('authOverlay').style.display = 'flex';
-                return false;
-            }
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-
-            const rows = await res.json();
-            if (rows && rows.length > 0 && rows[0].data) {
-                const d = rows[0].data;
-                if (Array.isArray(d.events)) events = d.events;
-                if (Array.isArray(d.birthdays)) birthdays = d.birthdays;
-                if (Array.isArray(d.addresses) && d.addresses.length > 0) addresses = d.addresses;
-                if (Array.isArray(d.directions) && d.directions.length > 0) directions = d.directions;
-                if (d.headerByMonth) {
-                cloudHeaderSettings = d.headerByMonth;
-                origSetItem('calendarHeaderByMonth', JSON.stringify(cloudHeaderSettings));
-            }
-
-                renderDirections();
-                renderAddresses();
-                renderCalendar();
-                if (typeof loadHeaderSettings === 'function') {
-                loadHeaderSettings();
-            }
-            }
+            const rows = await cloudRequest('?id=eq.main&select=data,updated_at');
+            if (!rows) return false;
+            const isFirstLoad = cloudBase === null;
+            adoptCloudRow(rows[0]);
             setCloudStatus('✓ Облако', '#28a745');
+            if (!isFirstLoad) syncToCloud();   // после повторного входа отправляем накопленное
             return true;
         } catch (err) {
             console.error(err);
@@ -2005,32 +2166,16 @@ async function uploadBackground(input) {
         return `${calendarMode}-${currentYear}-${currentMonthIndex}`;
     }
 
-    async function saveMonthHeaderSetting(key, value) {
+    function saveMonthHeaderSetting(key, value) {
+        // Показ сохранённых настроек — не правка, в облако ничего не пишем
+        if (applyingHeaderSettings) return;
         const monthKey = getMonthKey();
         if (!cloudHeaderSettings[monthKey]) {
-            cloudHeaderSettings[monthKey] = {};
+            // Настройки могли быть сохранены под старым ключом (без режима)
+            cloudHeaderSettings[monthKey] = { ...cloudHeaderSettings[`${currentYear}-${currentMonthIndex}`] };
         }
         cloudHeaderSettings[monthKey][key] = value;
         origSetItem('calendarHeaderByMonth', JSON.stringify(cloudHeaderSettings));
-
-        // Подтягиваем актуальные шапки других месяцев перед записью, чтобы не затереть правки коллеги
-        try {
-            const res = await fetchWithAutoRefresh(`${SUPABASE_URL}/rest/v1/calendar_store?id=eq.main&select=data`);
-            if (res.ok) {
-                const rows = await res.json();
-                if (rows && rows[0] && rows[0].data && rows[0].data.headerByMonth) {
-                    const remoteHeaders = rows[0].data.headerByMonth;
-                    cloudHeaderSettings = {
-                        ...remoteHeaders,
-                        [monthKey]: {
-                            ...(remoteHeaders[monthKey] || {}),
-                            ...cloudHeaderSettings[monthKey]
-                        }
-                    };
-                }
-            }
-        } catch (e) {}
-
         syncToCloud();
     }
 
@@ -2265,6 +2410,15 @@ async function uploadBackground(input) {
         }
     }
     function loadHeaderSettings() {
+        applyingHeaderSettings = true;
+        try {
+            applyHeaderSettings();
+        } finally {
+            applyingHeaderSettings = false;
+        }
+    }
+
+    function applyHeaderSettings() {
         const map = getHeaderSettingsMap();
         const current = map[getMonthKey()] || map[`${currentYear}-${currentMonthIndex}`] || {};
 
@@ -2801,18 +2955,8 @@ async function uploadBackground(input) {
 function deleteEvent(id, e) {
         if (e && e.stopPropagation) e.stopPropagation();
 
-        if (typeof lastLocalEditTime !== 'undefined') {
-            lastLocalEditTime = Date.now() + 10000;
-        }
+        if (!confirm('Удалить это событие?')) return;
 
-        if (!confirm('Удалить это событие?')) {
-            if (typeof lastLocalEditTime !== 'undefined') lastLocalEditTime = Date.now();
-            return;
-        }
-
-        if (typeof lastLocalEditTime !== 'undefined') {
-            lastLocalEditTime = Date.now();
-        }
         if (typeof pushUndoState === 'function') pushUndoState();
 
         const targetId = String(id);
@@ -2905,12 +3049,12 @@ function deleteEvent(id, e) {
                     return;
                 }
 
-                events = data.events || [];
-                birthdays = data.birthdays || [];
+                events = normalizeItems(data.events);
+                birthdays = normalizeItems(data.birthdays);
                 addresses = data.addresses || defaultAddresses;
                 directions = data.directions || defaultDirections;
 
-                cloudHeaderSettings = data.headerByMonth; syncToCloud();
+                cloudHeaderSettings = data.headerByMonth || {}; syncToCloud();
                 localStorage.setItem('calendarBirthdays', JSON.stringify(birthdays));
                 localStorage.setItem('calendarAddresses', JSON.stringify(addresses));
                 localStorage.setItem('calendarDirections', JSON.stringify(directions));
@@ -3418,72 +3562,25 @@ function deleteEvent(id, e) {
         }
     })();
    
-        // --- УМНОЕ ФОНОВОЕ АВТООБНОВЛЕНИЕ ИЗ ОБЛАКА (КАЖДЫЕ 10 СЕК, БЕЗ ОТКАТА УДАЛЕНИЙ) ---
-    let lastCloudUpdatedAt = null;
-    let isSyncingNow = false;
-    let lastLocalEditTime = 0;
-
-    // Любое ваше действие ставит жёсткую паузу на фоновую загрузку на 5 секунд
-    const _origSyncToCloud = syncToCloud;
-    syncToCloud = function() {
-        lastLocalEditTime = Date.now();
-        isSyncingNow = true;
-        _origSyncToCloud();
-        setTimeout(() => {
-            isSyncingNow = false;
-            // После сохранения обновляем метку времени версии с сервера
-            fetchWithAutoRefresh(`${SUPABASE_URL}/rest/v1/calendar_store?id=eq.main&select=updated_at`)
-                .then(r => r.ok ? r.json() : null)
-                .then(rows => {
-                    if (rows && rows[0]) lastCloudUpdatedAt = rows[0].updated_at;
-                })
-                .catch(() => {});
-        }, 2000);
-    };
-
-    const _origLoadFromCloud = loadFromCloud;
-    loadFromCloud = async function() {
-        const result = await _origLoadFromCloud();
-        if (result) {
-            try {
-                const r = await fetchWithAutoRefresh(`${SUPABASE_URL}/rest/v1/calendar_store?id=eq.main&select=updated_at`);
-                if (r.ok) {
-                    const rows = await r.json();
-                    if (rows && rows[0]) lastCloudUpdatedAt = rows[0].updated_at;
-                }
-            } catch (e) {}
-        }
-        return result;
-    };
-
-    // Тихая проверка обновлений от других администраторов каждые 10 секунд
+    // --- ФОНОВОЕ АВТООБНОВЛЕНИЕ ИЗ ОБЛАКА (КАЖДЫЕ 10 СЕК) ---
     async function checkCloudUpdatesSilently() {
-        // Не мешаем, если идёт отправка или прошло меньше 5 секунд после вашего действия
-        if (!authToken || isSyncingNow || syncTimer || (Date.now() - lastLocalEditTime < 5000)) return;
-
-        // Не перерисовываем экран, если курсор стоит в текстовом поле ввода
-        const activeEl = document.activeElement;
-        if (activeEl && (activeEl.tagName === 'TEXTAREA' || (activeEl.tagName === 'INPUT' && ['text', 'number', 'time', 'email', 'password'].includes(activeEl.type)))) return;
-
-        // Не мешаем, если открыто окно редактирования события
-        const editModal = document.getElementById('editModal');
-        if (editModal && getComputedStyle(editModal).display !== 'none') return;
-
+        if (!authToken || !cloudBase || syncRunning || syncTimer || isUserEditing()) return;
+        if (hasUnsavedChanges()) {
+            pushChanges();   // прошлая отправка не удалась — пробуем снова
+            return;
+        }
         try {
-            const res = await fetchWithAutoRefresh(`${SUPABASE_URL}/rest/v1/calendar_store?id=eq.main&select=updated_at`);
-            if (!res.ok) return;
+            const version = cloudVersion;
+            let rows = await cloudRequest('?id=eq.main&select=updated_at');
+            if (!rows || !rows[0] || rows[0].updated_at === version) return;
 
-            const rows = await res.json();
-            if (rows && rows.length > 0 && rows[0].updated_at) {
-                const remoteTime = rows[0].updated_at;
-                if (lastCloudUpdatedAt && remoteTime !== lastCloudUpdatedAt) {
-                    // Повторная проверка перед загрузкой на случай, если вы нажали удаление в эту же секунду
-                    if (isSyncingNow || syncTimer || (Date.now() - lastLocalEditTime < 5000)) return;
-                    await loadFromCloud();
-                }
-                lastCloudUpdatedAt = remoteTime;
-            }
-        } catch (err) {}
+            rows = await cloudRequest('?id=eq.main&select=data,updated_at');
+            // Пока ждали ответа, мог начаться ввод или отправка: тогда обновимся в следующий раз
+            if (!rows || !rows[0] || syncRunning || isUserEditing() || cloudVersion !== version) return;
+            adoptCloudRow(rows[0]);
+        } catch (err) {
+            console.warn('Не удалось проверить обновления:', err);
+        }
     }
 
     setInterval(checkCloudUpdatesSilently, 10000);
